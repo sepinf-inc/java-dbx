@@ -31,7 +31,6 @@ import org.apache.tika.io.TikaInputStream;
 import org.apache.tika.metadata.HttpHeaders;
 import org.apache.tika.metadata.Metadata;
 import org.apache.tika.metadata.TikaCoreProperties;
-import org.apache.tika.metadata.TikaMetadataKeys;
 import org.apache.tika.mime.MediaType;
 import org.apache.tika.parser.AbstractParser;
 import org.apache.tika.parser.ParseContext;
@@ -71,7 +70,7 @@ public class OutlookDBXParserImpl extends AbstractParser {
 		XHTMLContentHandler xhtml = new XHTMLContentHandler(handler, metadata);
 		xhtml.startDocument();
 		
-		String dbxName = metadata.get(Metadata.RESOURCE_NAME_KEY);
+        String dbxName = metadata.get(TikaCoreProperties.RESOURCE_NAME_KEY);
 
 		TemporaryResources tmp = new TemporaryResources();
 		OEReader oeReader = new OEReader();
@@ -168,7 +167,7 @@ public class OutlookDBXParserImpl extends AbstractParser {
 
 			Metadata mailMetadata = new Metadata();
 			mailMetadata.set(HttpHeaders.CONTENT_TYPE, "message/rfc822");
-			mailMetadata.set(TikaMetadataKeys.RESOURCE_NAME_KEY, "[deletado]");
+            mailMetadata.set(TikaCoreProperties.RESOURCE_NAME_KEY, "[deletado]");
 
 			ByteArrayInputStream stream = new ByteArrayInputStream(delMsg.bytes.toByteArray());
 
