@@ -75,7 +75,7 @@ public class OutlookDBXParserImpl extends AbstractParser {
 		TemporaryResources tmp = new TemporaryResources();
 		OEReader oeReader = new OEReader();
 		try {
-			TikaInputStream tis = TikaInputStream.get(input, tmp);
+			TikaInputStream tis = TikaInputStream.get(input, tmp, metadata);
 			oeReader.open(tis.getFile());
 
 			if (extractor.shouldParseEmbedded(metadata))
