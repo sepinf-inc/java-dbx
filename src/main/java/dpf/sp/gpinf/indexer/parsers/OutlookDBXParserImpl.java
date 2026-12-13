@@ -16,9 +16,7 @@
  */
 package dpf.sp.gpinf.indexer.parsers;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.util.Collections;
 import java.util.Date;
 import java.util.Set;
@@ -26,7 +24,6 @@ import java.util.Set;
 import org.apache.tika.exception.TikaException;
 import org.apache.tika.extractor.EmbeddedDocumentExtractor;
 import org.apache.tika.extractor.ParsingEmbeddedDocumentExtractor;
-import org.apache.tika.io.TemporaryResources;
 import org.apache.tika.io.TikaInputStream;
 import org.apache.tika.metadata.HttpHeaders;
 import org.apache.tika.metadata.Metadata;
@@ -63,26 +60,24 @@ public class OutlookDBXParserImpl implements Parser {
 		return SUPPORTED_TYPES;
 	}
 
-	public void parse(InputStream input, ContentHandler handler, Metadata metadata, ParseContext context) throws IOException, SAXException, TikaException {
+	public void parse(TikaInputStream input, ContentHandler handler, Metadata metadata, ParseContext context) throws IOException, SAXException, TikaException {
 
-		EmbeddedDocumentExtractor extractor = context.get(EmbeddedDocumentExtractor.class, new ParsingEmbeddedDocumentExtractor(context));
+		EmbeddedDocumentExtractor extractor = context.get(EmbeddedDocumentExtractor.class, ParsingEmbeddedDocumentExtractor.INSTANCE);
 
 		XHTMLContentHandler xhtml = new XHTMLContentHandler(handler, metadata);
 		xhtml.startDocument();
 		
         String dbxName = metadata.get(TikaCoreProperties.RESOURCE_NAME_KEY);
 
-		TemporaryResources tmp = new TemporaryResources();
 		OEReader oeReader = new OEReader();
 		try {
-			TikaInputStream tis = TikaInputStream.get(input, tmp, new org.apache.tika.metadata.Metadata());
-			oeReader.open(tis.getFile());
+			oeReader.open(input.getFile());
 
-			if (extractor.shouldParseEmbedded(metadata))
+			if (extractor.shouldParseEmbedded(metadata, context))
 				if (oeReader.open && oeReader.header.rootnodeEntries > 0) {
 
 					OETree tree = new OETree(oeReader.data, oeReader.header.rootnode);
-					recurseTree(oeReader.data, tree, extractor, xhtml, dbxName);
+					recurseTree(oeReader.data, tree, extractor, xhtml, dbxName, context);
 				}
 
 			// processDeletedEmails(oeReader, extractor, xhtml, parentPath);
@@ -92,14 +87,13 @@ public class OutlookDBXParserImpl implements Parser {
 
 		} finally {
 			oeReader.close();
-			tmp.close();
 		}
 
 		xhtml.endDocument();
 
 	}
 
-	private void recurseTree(OEData data, OETree t, EmbeddedDocumentExtractor extractor, ContentHandler handler, String dbxName) throws InterruptedException {
+	private void recurseTree(OEData data, OETree t, EmbeddedDocumentExtractor extractor, ContentHandler handler, String dbxName, ParseContext context) throws InterruptedException {
 		if (t == null)
 			return;
 
@@ -115,7 +109,7 @@ public class OutlookDBXParserImpl implements Parser {
 				try {
 					messageInfo = new OEMessageInfo(data, t.value[i]);
                     if (messageInfo.message.bytes.size() > 100 && messageInfo.message.marker >= 0)
-						processEmail(messageInfo, extractor, handler);
+						processEmail(messageInfo, extractor, handler, context);
 
 				} catch (Throwable e) {
 					if (messageInfo != null)
@@ -125,10 +119,10 @@ public class OutlookDBXParserImpl implements Parser {
 
 			}
 
-			recurseTree(data, t.getDChild(), extractor, handler, dbxName);
+			recurseTree(data, t.getDChild(), extractor, handler, dbxName, context);
 
 			for (int i = 0; i < t.getBodyentries(); i++)
-				recurseTree(data, t.getBChildren(i), extractor, handler, dbxName);
+				recurseTree(data, t.getBChildren(i), extractor, handler, dbxName, context);
 
 		} catch (InterruptedException e) {
 			throw e;
@@ -139,10 +133,10 @@ public class OutlookDBXParserImpl implements Parser {
 
 	}
 
-	private void processEmail(OEMessageInfo messageInfo, EmbeddedDocumentExtractor extractor, ContentHandler handler) throws SAXException, IOException {
+	private void processEmail(OEMessageInfo messageInfo, EmbeddedDocumentExtractor extractor, ContentHandler handler, ParseContext context) throws SAXException, IOException {
 
 		Metadata mailMetadata = new Metadata();
-		mailMetadata.set(Metadata.CONTENT_TYPE, "message/rfc822");
+		mailMetadata.set(HttpHeaders.CONTENT_TYPE, "message/rfc822");
 		String subject = messageInfo.subject;
 		if (subject == null || subject.trim().isEmpty())
 			subject = "[Sem Assunto]";
@@ -153,14 +147,15 @@ public class OutlookDBXParserImpl implements Parser {
 		//mailMetadata.set(TikaCoreProperties.MODIFIED, NtfsTimeConverter.ntfsTimeToDate(messageInfo.receivetime));
 
 		OEMessage message = messageInfo.message;
-		ByteArrayInputStream stream = new ByteArrayInputStream(message.bytes.toByteArray());
-
-		if (extractor.shouldParseEmbedded(mailMetadata))
-			extractor.parseEmbedded(stream, handler, mailMetadata, true);
+		if (extractor.shouldParseEmbedded(mailMetadata, context)) {
+			try (TikaInputStream stream = TikaInputStream.get(message.bytes.toByteArray())) {
+				extractor.parseEmbedded(stream, handler, mailMetadata, context, true);
+			}
+		}
 
 	}
 
-	private void processDeletedEmails(OEReader oeReader, EmbeddedDocumentExtractor extractor, ContentHandler handler) {
+	private void processDeletedEmails(OEReader oeReader, EmbeddedDocumentExtractor extractor, ContentHandler handler, ParseContext context) {
 		int next = oeReader.header.rootp_deletedm;
 		while (next != 0) {
 			OEDeletedMessage delMsg = new OEDeletedMessage(oeReader.data, next);
@@ -169,11 +164,9 @@ public class OutlookDBXParserImpl implements Parser {
 			mailMetadata.set(HttpHeaders.CONTENT_TYPE, "message/rfc822");
             mailMetadata.set(TikaCoreProperties.RESOURCE_NAME_KEY, "[deletado]");
 
-			ByteArrayInputStream stream = new ByteArrayInputStream(delMsg.bytes.toByteArray());
-
-			if (extractor.shouldParseEmbedded(mailMetadata))
-				try {
-					extractor.parseEmbedded(stream, handler, mailMetadata, true);
+			if (extractor.shouldParseEmbedded(mailMetadata, context))
+				try (TikaInputStream stream = TikaInputStream.get(delMsg.bytes.toByteArray())) {
+					extractor.parseEmbedded(stream, handler, mailMetadata, context, true);
 				} catch (Exception e) {
 					e.printStackTrace();
 				}
